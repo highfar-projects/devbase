@@ -1,0 +1,42 @@
+name: publish-gcp
+
+# ghcr.io/highfar-projects/devbase-rust-gcp を作り直して push する。
+# gcp/ を変えたとき、手動実行のとき、devbase-rust(publish)を作り直したあとに動く
+# (devbase-rust が新しくなったら、その上に乗るこちらも作り直さないと、古いベースを抱えたままになる)。
+on:
+  push:
+    branches: [main]
+    paths: ["gcp/**", ".github/workflows/publish-gcp.yml"]
+  workflow_run:
+    workflows: [publish]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  gcp:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: date
+        run: echo "tag=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: gcp
+          pull: true
+          push: true
+          tags: |
+            ghcr.io/highfar-projects/devbase-rust-gcp:latest
+            ghcr.io/highfar-projects/devbase-rust-gcp:${{ steps.date.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}

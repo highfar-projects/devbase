@@ -11,6 +11,7 @@ highfar-projects の dev container が共通で使うベースイメージ。
 | イメージ | 中身 |
 |---|---|
 | `ghcr.io/highfar-projects/devbase-rust:latest` | Debian bookworm、Rust stable(clippy、rustfmt)、Node.js 22 と pnpm(corepack)、gh、Claude Code(npm、`/usr/local/share/npm-global`)、build-essential・pkg-config・libssl-dev・psql・git・jq・ripgrep など、作業ユーザー `dev`(UID/GID 1000、パスワードなしの sudo) |
+| `ghcr.io/highfar-projects/devbase-rust-gcp:latest` | `devbase-rust` に Google Cloud CLI(gcloud)を足したもの。GCP を使うプロジェクト(grucha、mekoh-lab)だけが使う |
 
 `latest` のほかに、作った日付のタグ(`20261207` など)も付ける。
 
@@ -42,10 +43,17 @@ USER vscode
   ```
   devcontainer.json の `mounts` なら `source=devbase-cargo-registry,target=/usr/local/cargo/registry,type=volume`。
 
+GCP を使うプロジェクトは `FROM ghcr.io/highfar-projects/devbase-rust-gcp:latest` とし、gcloud を自分の Dockerfile で入れない
+(入れると、gcloud の分がプロジェクトごとに別のレイヤーとして保存される)。GCP を使わないプロジェクトは `devbase-rust` のままにする。
+gcloud のログイン情報を作り直しても残したいときは、プロジェクト専用の named volume を `~/.config/gcloud` にマウントする
+(例: `source=<プロジェクト>-gcloud-config,target=/home/vscode/.config/gcloud,type=volume`)。
+本番とステージングの両方の権限を持つアカウントでログインするなら、gcloud の設定(configuration)でプロジェクトを固定して使う。
+
 ## 作り直す
 
 `rust/` を変えて main に push すると、GitHub Actions(`.github/workflows/publish.yml`)が作り直して ghcr.io に push する。
 Rust や Claude Code を新しくしたいだけのときは、Actions の画面から `publish` を手動で実行する。
+`devbase-rust-gcp` は `.github/workflows/publish-gcp.yml` が作る。`gcp/` を変えたときと、`publish` が成功したあとに自動で動く。
 
 ベースを作り直したら、各プロジェクトの dev container も作り直す(Rebuild Container)。
 一部のプロジェクトだけを作り直すと、古いベースと新しいベースの両方が残り、そのあいだは共有されない。
@@ -64,6 +72,7 @@ gh auth token | docker login ghcr.io -u <GitHub のユーザー名> --password-s
 
 ```sh
 docker build -t ghcr.io/highfar-projects/devbase-rust:latest rust
+docker build -t ghcr.io/highfar-projects/devbase-rust-gcp:latest gcp   # rust の後に
 ```
 
 ## 片付け
