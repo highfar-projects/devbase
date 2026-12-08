@@ -1,0 +1,72 @@
+# devbase
+
+highfar-projects の dev container が共通で使うベースイメージ。
+
+同じ道具(Rust、Node、gh、Claude Code など)をプロジェクトごとの Dockerfile で入れると、中身は同じでも別々のレイヤーとして保存され、
+プロジェクトの数だけストレージを使う。共通の部分をここに 1 つにまとめ、各プロジェクトは `FROM` で上に固有のものだけを足す。
+共通部分のレイヤーは 1 回分しか保存されない。
+
+## イメージ
+
+| イメージ | 中身 |
+|---|---|
+| `ghcr.io/highfar-projects/devbase-rust:latest` | Debian bookworm、Rust stable(clippy、rustfmt)、Node.js 22 と pnpm(corepack)、gh、Claude Code(npm、`/usr/local/share/npm-global`)、build-essential・pkg-config・libssl-dev・psql・git・jq・ripgrep など、作業ユーザー `dev`(UID/GID 1000、パスワードなしの sudo) |
+
+`latest` のほかに、作った日付のタグ(`20261207` など)も付ける。
+
+## 使い方
+
+```dockerfile
+FROM ghcr.io/highfar-projects/devbase-rust:latest
+
+USER root
+# 作業ユーザーの名前を変えたいとき(例: vscode)。小さなレイヤーで済む
+RUN rename-dev-user vscode
+RUN apt-get update && apt-get install -y --no-install-recommends <固有のパッケージ> && rm -rf /var/lib/apt/lists/*
+
+USER vscode
+```
+
+守ること:
+
+- `/usr/local/cargo`・`/usr/local/rustup` に `chown -R` しない。ベースで UID 1000 の持ち物にしてある。chown するとツールチェーン丸ごとの複製がレイヤーに残る。
+- Rust・Node・gh・Claude Code を入れ直さない。devcontainer の feature(`node`、`rust`、`github-cli`)も使わない。
+- `cargo install` のあとは `/usr/local/cargo/registry/*` と `/usr/local/cargo/git/*` を消す。ダウンロードしたものはボリュームに置く。
+- cargo の registry と git は、全プロジェクトで次の名前のボリュームを共有する。compose なら
+  ```yaml
+  volumes:
+    cargo-registry:
+      name: devbase-cargo-registry
+    cargo-git:
+      name: devbase-cargo-git
+  ```
+  devcontainer.json の `mounts` なら `source=devbase-cargo-registry,target=/usr/local/cargo/registry,type=volume`。
+
+## 作り直す
+
+`rust/` を変えて main に push すると、GitHub Actions(`.github/workflows/publish.yml`)が作り直して ghcr.io に push する。
+Rust や Claude Code を新しくしたいだけのときは、Actions の画面から `publish` を手動で実行する。
+
+ベースを作り直したら、各プロジェクトの dev container も作り直す(Rebuild Container)。
+一部のプロジェクトだけを作り直すと、古いベースと新しいベースの両方が残り、そのあいだは共有されない。
+全部を作り直したあとに `scripts/prune.sh` で古いものを片付ける。
+
+## 取ってくる(pull)
+
+パッケージは非公開なので、別のマシンで使うときは先に ghcr.io にログインする:
+
+```sh
+gh auth refresh -h github.com -s read:packages
+gh auth token | docker login ghcr.io -u <GitHub のユーザー名> --password-stdin
+```
+
+このマシンでローカルにビルドしたい(push を待たない)ときは:
+
+```sh
+docker build -t ghcr.io/highfar-projects/devbase-rust:latest rust
+```
+
+## 片付け
+
+`scripts/prune.sh` は、どのコンテナも使っていないイメージ(名前の外れた古い版を含む)と、ビルドキャッシュを消す。
+ボリューム(ソースやデータベース、Claude Code の設定が入っている)には触らない。実行前に消える対象を表示して確かめる。

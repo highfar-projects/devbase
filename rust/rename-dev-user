@@ -1,0 +1,10 @@
+#!/bin/sh
+# 作業ユーザー dev(UID/GID 1000)の名前を変える。ホームディレクトリも /home/<名前> に移す。
+# 使い方(root で実行): rename-dev-user vscode
+set -eu
+NEW="$1"
+[ "$NEW" = dev ] && exit 0
+usermod -l "$NEW" -d "/home/$NEW" -m dev
+groupmod -n "$NEW" dev
+echo "$NEW ALL=(root) NOPASSWD:ALL" > /etc/sudoers.d/devuser
+chmod 0440 /etc/sudoers.d/devuser
