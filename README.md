@@ -45,6 +45,20 @@ USER vscode
   ```
   devcontainer.json の `mounts` なら `source=devbase-cargo-registry,target=/usr/local/cargo/registry,type=volume`。
 
+Claude Code は日々新しくなるので固定しない。npm のグローバル領域(`/usr/local/share/npm-global`)は、全プロジェクトで次の名前のボリュームを共有する。
+空のボリュームは、最初の 1 回だけイメージの中身(Claude Code が入った状態)で初期化される。以降は、どのプロジェクトのコンテナが自動更新しても同じ 1 つが更新され、作り直しても残る。
+ベースを作り直しても、できあがったボリュームの中身は入れ替わらない(更新は Claude Code の自動更新に任せる)。compose なら
+```yaml
+services:
+  dev:
+    volumes:
+      - npm-global:/usr/local/share/npm-global
+volumes:
+  npm-global:
+    name: devbase-npm-global
+```
+devcontainer.json の `mounts` なら `source=devbase-npm-global,target=/usr/local/share/npm-global,type=volume`。
+
 GCP を使うプロジェクトは `FROM ghcr.io/highfar-projects/devbase-rust-gcp:latest` とし、gcloud を自分の Dockerfile で入れない
 (入れると、gcloud の分がプロジェクトごとに別のレイヤーとして保存される)。GCP を使わないプロジェクトは `devbase-rust` のままにする。
 gcloud のログイン情報を作り直しても残したいときは、プロジェクト専用の named volume を `~/.config/gcloud` にマウントする
