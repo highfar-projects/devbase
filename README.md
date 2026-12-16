@@ -10,7 +10,7 @@ highfar-projects の dev container が共通で使うベースイメージ。
 
 | イメージ | 中身 |
 |---|---|
-| `ghcr.io/highfar-projects/devbase-rust:latest` | Debian bookworm、Rust stable(clippy、rustfmt)、Node.js 22 と pnpm(corepack)、gh、Claude Code(npm、`/usr/local/share/npm-global`)、build-essential・pkg-config・libssl-dev・psql・git・jq・ripgrep など、作業ユーザー `dev`(UID/GID 1000、パスワードなしの sudo) |
+| `ghcr.io/highfar-projects/devbase-rust:latest` | Debian bookworm、Rust stable(clippy、rustfmt)、Kani(Rust の形式検証。検証バンドルは `KANI_HOME=/usr/local/kani`)、`sweep-incremental`(古い incremental の片付け、後述)、Node.js 22 と pnpm(corepack)、gh、Claude Code(npm、`/usr/local/share/npm-global`)、build-essential・pkg-config・libssl-dev・psql・git・jq・ripgrep など、作業ユーザー `dev`(UID/GID 1000、パスワードなしの sudo) |
 | `ghcr.io/highfar-projects/devbase-rust-gcp:latest` | `devbase-rust` に Google Cloud CLI(gcloud)を足したもの。GCP を使うプロジェクト(grucha、mekoh-lab)だけが使う |
 | `ghcr.io/highfar-projects/devbase-android:latest` | `devbase-rust` に JDK 21(Temurin、`/opt/java/openjdk`)と Android SDK(`/opt/android-sdk`: cmdline-tools、platform-tools、`platforms;android-34`、`build-tools;34.0.0`、ライセンス承認済み)、usbutils を足したもの。Android アプリのプロジェクト(okidar など)だけが使う。`~/.gradle` は dev の持ち物として作ってある |
 
@@ -122,6 +122,30 @@ docker build -t ghcr.io/highfar-projects/devbase-android:latest android   # rust
 ```
 
 ## 片付け
+
+### ビルドの途中結果(incremental)
+
+cargo の `target/<プロファイル>/incremental/` は、フラグやテスト対象の組み合わせごとに増え、使われなくなっても残る
+(Loom では target の半分近くがこれだった)。`sweep-incremental` は、しばらく使っていないものを消す。
+使っているものは毎回のビルドで更新されるので消えない。消したものは、次に要るビルドが作り直す。
+
+```sh
+sweep-incremental -n /workspaces/<プロジェクト>   # 消す対象と大きさを見るだけ
+sweep-incremental /workspaces/<プロジェクト>      # 消す(既定は 3 日以上使われていないもの)
+SWEEP_INCREMENTAL_DAYS=7 sweep-incremental /workspaces/<プロジェクト>
+```
+
+コンテナを起動するたびに片付けるなら、devcontainer.json に `"postStartCommand": "sweep-incremental /workspaces/<プロジェクト>"` を書く。
+
+依存クレートのデバッグ情報も target を大きくする。自分のクレートのデバッグ情報は残したまま、依存クレートだけ外すには
+ワークスペースの Cargo.toml に次を書く(ブレークポイントやステップ実行は自分のクレートで使えるまま)。
+
+```toml
+[profile.dev.package."*"]
+debug = false
+```
+
+### イメージとビルドキャッシュ
 
 `scripts/prune.sh` は、どのコンテナも使っていないイメージ(名前の外れた古い版を含む)と、ビルドキャッシュを消す。
 ボリューム(ソースやデータベース、Claude Code の設定が入っている)には触らない。実行前に消える対象を表示して確かめる。

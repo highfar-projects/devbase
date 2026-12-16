@@ -1,5 +1,5 @@
 # devbase-rust: highfar-projects の dev container が共通で使うベースイメージ。
-# Rust(stable、clippy、rustfmt)、Node.js と pnpm(corepack)、gh、Claude Code、ビルドによく使う apt パッケージ、
+# Rust(stable、clippy、rustfmt)、Kani(Rust の形式検証)、Node.js と pnpm(corepack)、gh、Claude Code、ビルドによく使う apt パッケージ、
 # 作業ユーザー dev(UID/GID 1000)が入っている。
 #
 # 各プロジェクトの .devcontainer/Dockerfile は `FROM ghcr.io/highfar-projects/devbase-rust:latest` とし、
@@ -48,6 +48,12 @@ RUN rustup component add clippy rustfmt \
     && chown -R dev:dev /home/dev
 
 COPY rename-dev-user /usr/local/bin/rename-dev-user
+COPY sweep-incremental /usr/local/bin/sweep-incremental
+
+# Kani の検証バンドルの置き場。既定の ~/.kani だと、派生イメージが rename-dev-user でホームを移したときに
+# バンドル(約 500 MB)ごとプロジェクトのレイヤーへ複製されるので、ホームの外に置く。
+ENV KANI_HOME=/usr/local/kani
+RUN mkdir -p "${KANI_HOME}" && chown dev:dev "${KANI_HOME}"
 
 # ログインシェル(bash -l)では Debian の /etc/profile が PATH を既定値に戻すので、ENV で足した PATH が消える。
 # profile.d で足し直して、ログインシェルでも cargo・claude などが見つかるようにする。
@@ -60,6 +66,13 @@ RUN printf '%s\n' \
         > /etc/profile.d/devbase-rust.sh
 
 USER dev
+
+# Kani(Rust の形式検証)。本体、検証バンドル(KANI_HOME)、Kani が使う nightly ツールチェーン(/usr/local/rustup)で
+# 約 1.1 GB。プロジェクトごとに入れると、その数だけ保存され、作り直すたびにダウンロードし直すことになるのでベースに入れる。
+# Claude Code より前に置く(Claude Code だけを新しくするときに、このレイヤーを作り直さずに済む)。
+RUN cargo install --locked kani-verifier \
+    && cargo kani setup \
+    && rm -rf /usr/local/cargo/registry/* /usr/local/cargo/git/*
 
 # Claude Code(dev が書ける npm のグローバル領域に入れ、コンテナ内で自動更新できるようにする)
 RUN npm install -g @anthropic-ai/claude-code \
