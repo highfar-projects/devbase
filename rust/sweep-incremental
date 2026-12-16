@@ -1,0 +1,40 @@
+#!/bin/sh
+# しばらく使っていない cargo の incremental(インクリメンタルコンパイルの途中結果)を消す。
+# target/<プロファイル>/incremental/ の下の各ディレクトリは、それを使うビルドのたびに更新されるので、
+# 更新日時が古いものは、もう使われていない組み合わせ(古いフラグやテスト対象など)の残りとみなせる。
+# 消しても、次にそれを使うビルドが少し遅くなるだけで、壊れはしない。
+#
+# 使い方: sweep-incremental [-n] [<ディレクトリ>...]
+#   -n            消さずに、消す対象と大きさだけを表示する
+#   <ディレクトリ> 探す場所(既定はカレントディレクトリ)。node_modules の下は見ない
+# 日数は環境変数 SWEEP_INCREMENTAL_DAYS(既定 3)。この日数以上使われていないものを消す。
+set -eu
+
+dry=0
+if [ "${1:-}" = "-n" ]; then dry=1; shift; fi
+[ $# -eq 0 ] && set -- .
+days="${SWEEP_INCREMENTAL_DAYS:-3}"
+case "$days" in ''|*[!0-9]*) echo "SWEEP_INCREMENTAL_DAYS は日数(整数)で指定してください: $days" >&2; exit 2 ;; esac
+
+# 対象の一覧を一時ファイルに書いてから読む(パスに空白があっても壊れないように。改行を含むパスは扱わない)
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+for root in "$@"; do
+  find "$root" -type d -name node_modules -prune -o -type d -name incremental -path '*/target/*' -print 2>/dev/null \
+    | while IFS= read -r inc; do
+        find "$inc" -mindepth 1 -maxdepth 1 -type d -mtime +"$((days - 1))" 2>/dev/null
+      done
+done > "$list"
+
+total=0
+count=0
+while IFS= read -r d; do
+  size=$(du -sk "$d" | cut -f1)
+  total=$((total + size))
+  count=$((count + 1))
+  if [ "$dry" -eq 1 ]; then echo "$d ($((size / 1024)) MB)"; else rm -rf "$d"; fi
+done < "$list"
+
+verb=消しました
+[ "$dry" -eq 1 ] && verb="消せます (-n なので消していません)"
+echo "sweep-incremental: ${days} 日以上使われていない incremental を ${count} 個、$((total / 1024)) MB ${verb}"
