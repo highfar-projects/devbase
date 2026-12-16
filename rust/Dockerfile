@@ -44,10 +44,20 @@ RUN rustup component add clippy rustfmt \
     && chmod 0440 /etc/sudoers.d/devuser \
     && mkdir -p /usr/local/cargo/registry /usr/local/cargo/git "${NPM_CONFIG_PREFIX}" \
     && chown -R dev:dev /usr/local/cargo /usr/local/rustup "${NPM_CONFIG_PREFIX}" \
-    && mkdir -p /home/dev/.claude /home/dev/.config \
+    && mkdir -p /home/dev/.claude /home/dev/.config/gh \
     && chown -R dev:dev /home/dev
 
 COPY rename-dev-user /usr/local/bin/rename-dev-user
+
+# ログインシェル(bash -l)では Debian の /etc/profile が PATH を既定値に戻すので、ENV で足した PATH が消える。
+# profile.d で足し直して、ログインシェルでも cargo・claude などが見つかるようにする。
+# 派生イメージは同じ形で /etc/profile.d/devbase-<名前>.sh を足す。
+RUN printf '%s\n' \
+        'for d in /usr/local/cargo/bin /usr/local/share/npm-global/bin; do' \
+        '  case ":$PATH:" in *":$d:"*) ;; *) PATH="$d:$PATH" ;; esac' \
+        'done' \
+        'export PATH' \
+        > /etc/profile.d/devbase-rust.sh
 
 USER dev
 
