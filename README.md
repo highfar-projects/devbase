@@ -59,6 +59,19 @@ volumes:
 ```
 devcontainer.json の `mounts` なら `source=devbase-npm-global,target=/usr/local/share/npm-global,type=volume`。
 
+gh のログイン情報(`~/.config/gh`)も、全プロジェクトで次の名前のボリュームを共有すると、1 回のログインで済む(作り直しても残る)。
+中身はアクセストークンなので、同じボリュームを使うコンテナはすべて同じ GitHub アカウントの権限を持つ。別のアカウントを使うプロジェクトは共有しない。compose なら
+```yaml
+services:
+  dev:
+    volumes:
+      - gh-config:/home/vscode/.config/gh
+volumes:
+  gh-config:
+    name: devbase-gh-config
+```
+作業ユーザー名を変えたときは、マウント先のホームの部分も合わせる。
+
 GCP を使うプロジェクトは `FROM ghcr.io/highfar-projects/devbase-rust-gcp:latest` とし、gcloud を自分の Dockerfile で入れない
 (入れると、gcloud の分がプロジェクトごとに別のレイヤーとして保存される)。GCP を使わないプロジェクトは `devbase-rust` のままにする。
 gcloud のログイン情報を作り直しても残したいときは、プロジェクト専用の named volume を `~/.config/gcloud` にマウントする

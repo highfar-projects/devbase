@@ -44,7 +44,7 @@ RUN rustup component add clippy rustfmt \
     && chmod 0440 /etc/sudoers.d/devuser \
     && mkdir -p /usr/local/cargo/registry /usr/local/cargo/git "${NPM_CONFIG_PREFIX}" \
     && chown -R dev:dev /usr/local/cargo /usr/local/rustup "${NPM_CONFIG_PREFIX}" \
-    && mkdir -p /home/dev/.claude /home/dev/.config \
+    && mkdir -p /home/dev/.claude /home/dev/.config/gh \
     && chown -R dev:dev /home/dev
 
 COPY rename-dev-user /usr/local/bin/rename-dev-user
