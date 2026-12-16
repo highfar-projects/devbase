@@ -12,6 +12,7 @@ highfar-projects の dev container が共通で使うベースイメージ。
 |---|---|
 | `ghcr.io/highfar-projects/devbase-rust:latest` | Debian bookworm、Rust stable(clippy、rustfmt)、Node.js 22 と pnpm(corepack)、gh、Claude Code(npm、`/usr/local/share/npm-global`)、build-essential・pkg-config・libssl-dev・psql・git・jq・ripgrep など、作業ユーザー `dev`(UID/GID 1000、パスワードなしの sudo) |
 | `ghcr.io/highfar-projects/devbase-rust-gcp:latest` | `devbase-rust` に Google Cloud CLI(gcloud)を足したもの。GCP を使うプロジェクト(grucha、mekoh-lab)だけが使う |
+| `ghcr.io/highfar-projects/devbase-android:latest` | `devbase-rust` に JDK 21(Temurin、`/opt/java/openjdk`)と Android SDK(`/opt/android-sdk`: cmdline-tools、platform-tools、`platforms;android-34`、`build-tools;34.0.0`、ライセンス承認済み)、usbutils を足したもの。Android アプリのプロジェクト(okidar など)だけが使う。`~/.gradle` は dev の持ち物として作ってある |
 
 `latest` のほかに、作った日付のタグ(`20261207` など)も付ける。
 
@@ -31,6 +32,7 @@ USER vscode
 守ること:
 
 - `/usr/local/cargo`・`/usr/local/rustup` に `chown -R` しない。ベースで UID 1000 の持ち物にしてある。chown するとツールチェーン丸ごとの複製がレイヤーに残る。
+- ベースに PATH を足すときは、`ENV` だけでなく `/etc/profile.d/devbase-<名前>.sh` でも足す。ログインシェル(`bash -l`)は Debian の `/etc/profile` で PATH が既定値に戻り、`ENV` で足した分が消える。
 - Rust・Node・gh・Claude Code を入れ直さない。devcontainer の feature(`node`、`rust`、`github-cli`)も使わない。
 - `cargo install` のあとは `/usr/local/cargo/registry/*` と `/usr/local/cargo/git/*` を消す。ダウンロードしたものはボリュームに置く。
 - cargo の registry と git は、全プロジェクトで次の名前のボリュームを共有する。compose なら
@@ -49,10 +51,26 @@ gcloud のログイン情報を作り直しても残したいときは、プロ�
 (例: `source=<プロジェクト>-gcloud-config,target=/home/vscode/.config/gcloud,type=volume`)。
 本番とステージングの両方の権限を持つアカウントでログインするなら、gcloud の設定(configuration)でプロジェクトを固定して使う。
 
+Android アプリのプロジェクトは `FROM ghcr.io/highfar-projects/devbase-android:latest` とし、JDK や Android SDK、Node、Claude Code を自分の Dockerfile で入れない。
+SDK はイメージに入っているので、SDK 用の named volume は作らない(volume は作った時点の中身で固定され、ベースを更新しても古いまま残る)。
+Gradle のキャッシュは、全 Android プロジェクトで次の名前のボリュームを共有する。compose なら
+```yaml
+services:
+  dev:
+    volumes:
+      - gradle-home:/home/vscode/.gradle
+volumes:
+  gradle-home:
+    name: devbase-gradle-home
+```
+`compileSdk` が 34 より新しいなど、イメージに無い SDK パッケージが要るプロジェクトは、Gradle(AGP)が足りない分を `/opt/android-sdk` に自動で入れる。
+そのぶんはコンテナの中にだけ入る。多くのプロジェクトが同じ版を要るようになったら、`android/Dockerfile` の `sdkmanager` の行に足す。
+
 ## 作り直す
 
 `rust/` を変えて main に push すると、GitHub Actions(`.github/workflows/publish.yml`)が作り直して ghcr.io に push する。
 Rust や Claude Code を新しくしたいだけのときは、Actions の画面から `publish` を手動で実行する。
+`devbase-android` は `.github/workflows/publish-android.yml` が作る。`android/` を変えたときと、`publish` が成功したあとに自動で動く。
 `devbase-rust-gcp` は `.github/workflows/publish-gcp.yml` が作る。`gcp/` を変えたときと、`publish` が成功したあとに自動で動く。
 
 ベースを作り直したら、各プロジェクトの dev container も作り直す(Rebuild Container)。
@@ -73,6 +91,7 @@ gh auth token | docker login ghcr.io -u <GitHub のユーザー名> --password-s
 ```sh
 docker build -t ghcr.io/highfar-projects/devbase-rust:latest rust
 docker build -t ghcr.io/highfar-projects/devbase-rust-gcp:latest gcp   # rust の後に
+docker build -t ghcr.io/highfar-projects/devbase-android:latest android   # rust の後に
 ```
 
 ## 片付け
