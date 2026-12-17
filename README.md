@@ -93,6 +93,32 @@ volumes:
 `compileSdk` が 34 より新しいなど、イメージに無い SDK パッケージが要るプロジェクトは、Gradle(AGP)が足りない分を `/opt/android-sdk` に自動で入れる。
 そのぶんはコンテナの中にだけ入る。多くのプロジェクトが同じ版を要るようになったら、`android/Dockerfile` の `sdkmanager` の行に足す。
 
+### Loom を使うプロジェクト
+
+[Loom](https://github.com/highfar-projects/Loom) の loom_server は Loom の dev container で動かし、各プロジェクトは自分の dev container から MCP(`loom_mcp`)で呼ぶ。
+同時にいくつのプロジェクトからでも使える。つなぎ方は次の 2 つで決まっている(詳しくは Loom の README「他のプロジェクトの dev container から使う」)。
+
+- **ネットワーク**: 全プロジェクトで、名前を固定した docker ネットワーク `devbase-loom` を共有する。Loom の dev container は `loom` という名前で参加するので、`http://loom:5200/graphql` で届く。
+  どちらのコンテナが先に起動してもよいよう、`devcontainer.json` の `initializeCommand`(ホストで実行される)で、無ければ作る:
+  `docker network inspect devbase-loom >/dev/null 2>&1 || docker network create devbase-loom`
+- **パス**: プロジェクトはホストの `~/workspace/<名前>` に置き、dev container では `/workspaces/<名前>`(dev container の既定)に置く。
+  Loom の dev container は `~/workspace` を `/workspaces` にマウントするので、MCP の `workspaceRoot`(例 `/workspaces/my-project`。git worktree ならそのフォルダ)を loom_server が同じパスで開ける。
+
+compose なら
+```yaml
+services:
+  dev:
+    volumes:
+      # loom_mcp を使うため、Loom のリポジトリを読み取り専用で見る
+      - ${HOME}/workspace/Loom:/opt/loom:ro
+    networks: [default, devbase-loom]
+networks:
+  devbase-loom:
+    external: true
+```
+`.mcp.json` の `loom` は `command` を `/opt/loom/Loom.Rust/target/release/loom_mcp`、`env` の `LOOM_GRAPHQL_URL` を `http://loom:5200/graphql` にする。
+loom_server には認証が無く、`devbase-loom` に参加したコンテナは GraphQL を直接呼べる。信頼できるプロジェクトだけを参加させる。
+
 ## 作り直す
 
 `rust/` を変えて main に push すると、GitHub Actions(`.github/workflows/publish.yml`)が作り直して ghcr.io に push する。
