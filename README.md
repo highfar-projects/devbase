@@ -35,6 +35,14 @@ USER vscode
 - ベースに PATH を足すときは、`ENV` だけでなく `/etc/profile.d/devbase-<名前>.sh` でも足す。ログインシェル(`bash -l`)は Debian の `/etc/profile` で PATH が既定値に戻り、`ENV` で足した分が消える。
 - Rust・Node・gh・Claude Code を入れ直さない。devcontainer の feature(`node`、`rust`、`github-cli`)も使わない。
 - `cargo install` のあとは `/usr/local/cargo/registry/*` と `/usr/local/cargo/git/*` を消す。ダウンロードしたものはボリュームに置く。
+- 下に書く共有ボリューム(cargo の registry と git、npm のグローバル領域、gh のログイン情報)は、どのプロジェクトでもマウントする。
+  npm のグローバル領域をマウントしないと、Claude Code の自動更新がコンテナごとの書き込み層にたまり(1 GB 近くになったものがあった)、
+  作り直すたびに消えてまたダウンロードされる。
+- Rust のプロジェクトは `"postStartCommand": "sweep-incremental /workspaces/<プロジェクト>"` を書く(「片付け」の節)。
+- 同じリポジトリで並べて作業するときは、別の場所に clone し直さず、git worktree をリポジトリの中(`.trial/t1` など)に作り、
+  1 つの dev container の中で使う。別のフォルダで dev container を開くと、そのフォルダ用のイメージ(`vsc-<フォルダ名>-…`、
+  compose なら `<フォルダ名>_devcontainer-…`)がもう 1 つ作られ、プロジェクト固有のレイヤーがクローンの数だけ保存される。
+  compose の `name:` を固定しているプロジェクトでは、2 つめのクローンが 1 つめのコンテナとボリュームを取り合う。
 - cargo の registry と git は、全プロジェクトで次の名前のボリュームを共有する。compose なら
   ```yaml
   volumes:
@@ -128,16 +136,12 @@ Rust や Claude Code を新しくしたいだけのときは、Actions の画面
 
 ベースを作り直したら、各プロジェクトの dev container も作り直す(Rebuild Container)。
 一部のプロジェクトだけを作り直すと、古いベースと新しいベースの両方が残り、そのあいだは共有されない。
-全部を作り直したあとに `scripts/prune.sh` で古いものを片付ける。
+作り直しが要るものは `scripts/stale.sh --pull` で分かる(ベースの最新を取ってきて、その上に作られていないイメージと、それを使うコンテナを挙げる)。
+何も出なくなったら `scripts/prune.sh` で古いものを片付ける。
 
 ## 取ってくる(pull)
 
-パッケージは非公開なので、別のマシンで使うときは先に ghcr.io にログインする:
-
-```sh
-gh auth refresh -h github.com -s read:packages
-gh auth token | docker login ghcr.io -u <GitHub のユーザー名> --password-stdin
-```
+パッケージは公開なので、ログインしなくても pull できる。
 
 このマシンでローカルにビルドしたい(push を待たない)ときは:
 
