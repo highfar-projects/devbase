@@ -1,6 +1,8 @@
 name: publish
 
 # main への push と手動実行で ghcr.io/highfar-projects/devbase-rust を作り直して push する。
+# DBadger(非公開)の新しい版を入れたいときも、手動実行する(gh workflow run publish -R highfar-projects/devbase)。
+# secrets.DBADGER_TOKEN: DBadger のリポジトリを読めるトークン(fine-grained PAT、Contents: Read-only)。
 on:
   push:
     branches: [main]
@@ -24,10 +26,26 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: date
         run: echo "tag=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+      # 入れる DBadger のコミット(main の先頭)。イメージのラベル dev.highfar.dbadger.rev に残る。
+      - id: dbadger
+        env:
+          GH_TOKEN: ${{ secrets.DBADGER_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::secrets.DBADGER_TOKEN がありません(DBadger のリポジトリを読めるトークンを設定してください)"
+            exit 1
+          fi
+          rev="$(gh api repos/highfar-projects/DBadger/commits/main --jq .sha)"
+          echo "DBadger: $rev"
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: rust
           push: true
+          build-args: |
+            DBADGER_REV=${{ steps.dbadger.outputs.rev }}
+          secrets: |
+            dbadger_token=${{ secrets.DBADGER_TOKEN }}
           tags: |
             ghcr.io/highfar-projects/devbase-rust:latest
             ghcr.io/highfar-projects/devbase-rust:${{ steps.date.outputs.tag }}

@@ -1,5 +1,6 @@
+# syntax=docker/dockerfile:1
 # devbase-rust: highfar-projects の dev container が共通で使うベースイメージ。
-# Rust(stable、clippy、rustfmt)、Kani(Rust の形式検証)、Node.js と pnpm(corepack)、gh、Claude Code、ビルドによく使う apt パッケージ、
+# Rust(stable、clippy、rustfmt)、Kani(Rust の形式検証)、DBadger(DB 定義の CLI・MCP)、Node.js と pnpm(corepack)、gh、Claude Code、ビルドによく使う apt パッケージ、
 # 作業ユーザー dev(UID/GID 1000)が入っている。
 #
 # 各プロジェクトの .devcontainer/Dockerfile は `FROM ghcr.io/highfar-projects/devbase-rust:latest` とし、
@@ -72,6 +73,25 @@ USER dev
 # Claude Code より前に置く(Claude Code だけを新しくするときに、このレイヤーを作り直さずに済む)。
 RUN cargo install --locked kani-verifier \
     && cargo kani setup \
+    && rm -rf /usr/local/cargo/registry/* /usr/local/cargo/git/*
+
+# DBadger(DB 定義を扱う CLI と MCP サーバ。https://github.com/highfar-projects/DBadger)。
+# ソースは非公開なので、ビルド時だけ読めるトークンを BuildKit の secret(id=dbadger_token)で受け取る。
+# トークンはこの RUN の中だけで使い、イメージには残さない(git の設定は環境変数で渡し、取ってきたソースは消す)。
+# DBADGER_REV は入れるコミット(publish ワークフローが main の先頭を渡す。空なら main)。どのコミットかはラベルにも残す。
+# Oracle に接続するときだけ、実行時に Oracle Instant Client が要る(ここには入れない)。
+ARG DBADGER_REV=
+LABEL dev.highfar.dbadger.rev=${DBADGER_REV}
+RUN --mount=type=secret,id=dbadger_token,uid=1000 \
+    test -s /run/secrets/dbadger_token || { echo "dbadger_token(DBadger を読めるトークン)がありません" >&2; exit 1; }; \
+    export CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_TERMINAL_PROMPT=0 \
+        GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/dbadger_token)@github.com/highfar-projects/DBadger.insteadOf" \
+        GIT_CONFIG_VALUE_0="https://github.com/highfar-projects/DBadger" \
+    && if [ -n "${DBADGER_REV}" ]; then ref="--rev ${DBADGER_REV}"; else ref="--branch main"; fi \
+    && cargo install --locked --git https://github.com/highfar-projects/DBadger $ref dbadger-cli \
+    && strip /usr/local/cargo/bin/dbadger \
+    && dbadger --version \
     && rm -rf /usr/local/cargo/registry/* /usr/local/cargo/git/*
 
 # Claude Code(dev が書ける npm のグローバル領域に入れ、コンテナ内で自動更新できるようにする)

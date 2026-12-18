@@ -10,7 +10,7 @@ highfar-projects の dev container が共通で使うベースイメージ。
 
 | イメージ | 中身 |
 |---|---|
-| `ghcr.io/highfar-projects/devbase-rust:latest` | Debian bookworm、Rust stable(clippy、rustfmt)、Kani(Rust の形式検証。検証バンドルは `KANI_HOME=/usr/local/kani`)、`sweep-incremental`(古い incremental の片付け、後述)、Node.js 22 と pnpm(corepack)、gh、Claude Code(npm、`/usr/local/share/npm-global`)、build-essential・pkg-config・libssl-dev・psql・git・jq・ripgrep など、作業ユーザー `dev`(UID/GID 1000、パスワードなしの sudo) |
+| `ghcr.io/highfar-projects/devbase-rust:latest` | Debian bookworm、Rust stable(clippy、rustfmt)、Kani(Rust の形式検証。検証バンドルは `KANI_HOME=/usr/local/kani`)、`sweep-incremental`(古い incremental の片付け、後述)、DBadger(`dbadger`: DB 定義の CLI と MCP サーバ、後述)、Node.js 22 と pnpm(corepack)、gh、Claude Code(npm、`/usr/local/share/npm-global`)、build-essential・pkg-config・libssl-dev・psql・git・jq・ripgrep など、作業ユーザー `dev`(UID/GID 1000、パスワードなしの sudo) |
 | `ghcr.io/highfar-projects/devbase-rust-gcp:latest` | `devbase-rust` に Google Cloud CLI(gcloud)を足したもの。GCP を使うプロジェクト(grucha、mekoh-lab)だけが使う |
 | `ghcr.io/highfar-projects/devbase-android:latest` | `devbase-rust` に JDK 21(Temurin、`/opt/java/openjdk`)と Android SDK(`/opt/android-sdk`: cmdline-tools、platform-tools、`platforms;android-34`、`build-tools;34.0.0`、ライセンス承認済み)、usbutils を足したもの。Android アプリのプロジェクト(okidar など)だけが使う。`~/.gradle` は dev の持ち物として作ってある |
 
@@ -119,10 +119,31 @@ networks:
 `.mcp.json` の `loom` は `command` を `/opt/loom/Loom.Rust/target/release/loom_mcp`、`env` の `LOOM_GRAPHQL_URL` を `http://loom:5200/graphql` にする。
 loom_server には認証が無く、`devbase-loom` に参加したコンテナは GraphQL を直接呼べる。信頼できるプロジェクトだけを参加させる。
 
+## DBadger(DB 定義の MCP)
+
+`dbadger` が入っているので、DB 定義(DBadger の定義ディレクトリ)を持つプロジェクトは、`.mcp.json` に登録するだけで Claude Code から使える:
+
+```json
+{ "mcpServers": { "dbadger": { "command": "dbadger", "args": ["mcp", "db"] } } }
+```
+
+`args` の `db` は定義ディレクトリ(プロジェクトのルートからの相対パス)。定義がまだ無ければ `dbadger init --name <名前> db` で作る。
+DB につないで比べる道具(`diff_with_db` など)は、接続先を定義ディレクトリの `dbadger.local.json` に書く(git に入れない)。
+Oracle につなぐときだけ、別に Oracle Instant Client が要る。
+
+DBadger のソースは非公開。イメージを作るときだけ、DBadger を読めるトークンを BuildKit の secret(`dbadger_token`)で渡し、
+イメージには実行ファイルだけが入る(トークンとソースは残らない)。入れた DBadger のコミットは、イメージのラベル `dev.highfar.dbadger.rev` で分かる:
+
+```sh
+docker inspect -f '{{ index .Config.Labels "dev.highfar.dbadger.rev" }}' ghcr.io/highfar-projects/devbase-rust:latest
+```
+
 ## 作り直す
 
 `rust/` を変えて main に push すると、GitHub Actions(`.github/workflows/publish.yml`)が作り直して ghcr.io に push する。
-Rust や Claude Code を新しくしたいだけのときは、Actions の画面から `publish` を手動で実行する。
+Rust や Claude Code、DBadger を新しくしたいだけのときは、Actions の画面から `publish` を手動で実行する(`gh workflow run publish -R highfar-projects/devbase`)。
+DBadger は main の先頭が入る。DBadger を変えても devbase は自動では作り直されない。
+`publish` は、リポジトリの secret `DBADGER_TOKEN`(DBadger のリポジトリを読めるトークン。fine-grained PAT で、対象を DBadger だけ、権限を Contents: Read-only にする)が要る。
 `devbase-android` は `.github/workflows/publish-android.yml` が作る。`android/` を変えたときと、`publish` が成功したあとに自動で動く。
 `devbase-rust-gcp` は `.github/workflows/publish-gcp.yml` が作る。`gcp/` を変えたときと、`publish` が成功したあとに自動で動く。
 
@@ -132,17 +153,12 @@ Rust や Claude Code を新しくしたいだけのときは、Actions の画面
 
 ## 取ってくる(pull)
 
-パッケージは非公開なので、別のマシンで使うときは先に ghcr.io にログインする:
+パッケージは公開なので、ログインなしで取れる(Loom の製品の配布物もこれを使う)。
+
+このマシンでローカルにビルドしたい(push を待たない)ときは、`rust` には DBadger を読めるトークンを渡す:
 
 ```sh
-gh auth refresh -h github.com -s read:packages
-gh auth token | docker login ghcr.io -u <GitHub のユーザー名> --password-stdin
-```
-
-このマシンでローカルにビルドしたい(push を待たない)ときは:
-
-```sh
-docker build -t ghcr.io/highfar-projects/devbase-rust:latest rust
+GH_TOKEN="$(gh auth token)" docker build --secret id=dbadger_token,env=GH_TOKEN -t ghcr.io/highfar-projects/devbase-rust:latest rust
 docker build -t ghcr.io/highfar-projects/devbase-rust-gcp:latest gcp   # rust の後に
 docker build -t ghcr.io/highfar-projects/devbase-android:latest android   # rust の後に
 ```
