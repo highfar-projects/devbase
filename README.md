@@ -95,29 +95,35 @@ volumes:
 
 ### Loom を使うプロジェクト
 
-[Loom](https://github.com/highfar-projects/Loom) の loom_server は Loom の dev container で動かし、各プロジェクトは自分の dev container から MCP(`loom_mcp`)で呼ぶ。
-同時にいくつのプロジェクトからでも使える。つなぎ方は次の 2 つで決まっている(詳しくは Loom の README「他のプロジェクトの dev container から使う」)。
+[Loom](https://github.com/highfar-projects/Loom) の loom_server は、Loom の製品(`compose.yaml`)か Loom の開発用 dev container で動かし、
+各プロジェクトは自分の dev container から MCP(`loom_mcp`)で呼ぶ。同時にいくつのプロジェクトからでも使える。
+Loom で新しく作った案件は、この形の `.devcontainer/` と `.mcp.json` を最初から持っている。
+つなぎ方は次の 3 つで決まっている(詳しくは Loom の README「他のプロジェクトの dev container から使う」)。
 
-- **ネットワーク**: 全プロジェクトで、名前を固定した docker ネットワーク `devbase-loom` を共有する。Loom の dev container は `loom` という名前で参加するので、`http://loom:5200/graphql` で届く。
+- **ネットワーク**: 全プロジェクトで、名前を固定した docker ネットワーク `devbase-loom` を共有する。Loom は `loom` という名前で参加するので、`http://loom:5200/graphql` で届く。
   どちらのコンテナが先に起動してもよいよう、`devcontainer.json` の `initializeCommand`(ホストで実行される)で、無ければ作る:
   `docker network inspect devbase-loom >/dev/null 2>&1 || docker network create devbase-loom`
-- **パス**: プロジェクトはホストの `~/workspace/<名前>` に置き、dev container では `/workspaces/<名前>`(dev container の既定)に置く。
-  Loom の dev container は `~/workspace` を `/workspaces` にマウントするので、MCP の `workspaceRoot`(例 `/workspaces/my-project`。git worktree ならそのフォルダ)を loom_server が同じパスで開ける。
+- **パス**: プロジェクトはホストの `~/workspace/<名前>` に置き、dev container では `/workspaces/<名前>` に置く。
+  Loom は `~/workspace` を `/workspaces` にマウントするので、MCP の `workspaceRoot`(例 `/workspaces/my-project`。git worktree ならそのフォルダ)を loom_server が同じパスで開ける。
+- **loom_mcp**: Loom が共有ボリューム `devbase-loom-mcp` に置く(起動のたびに新しいものに差し替える)。プロジェクトは `/opt/loom-mcp` に読み取り専用でマウントする。
 
 compose なら
 ```yaml
 services:
   dev:
     volumes:
-      # loom_mcp を使うため、Loom のリポジトリを読み取り専用で見る
-      - ${HOME}/workspace/Loom:/opt/loom:ro
+      - loom-mcp:/opt/loom-mcp:ro
     networks: [default, devbase-loom]
+volumes:
+  loom-mcp:
+    name: devbase-loom-mcp
 networks:
   devbase-loom:
     external: true
 ```
-`.mcp.json` の `loom` は `command` を `/opt/loom/Loom.Rust/target/release/loom_mcp`、`env` の `LOOM_GRAPHQL_URL` を `http://loom:5200/graphql` にする。
+`.mcp.json` の `loom` は `command` を `/opt/loom-mcp/loom_mcp`、`env` の `LOOM_GRAPHQL_URL` を `http://loom:5200/graphql` にする。
 loom_server には認証が無く、`devbase-loom` に参加したコンテナは GraphQL を直接呼べる。信頼できるプロジェクトだけを参加させる。
+Loom の製品と開発用 dev container は同じ名前(`loom`)で参加するので、同時には動かさない。
 
 ## DBadger(DB 定義の MCP)
 
