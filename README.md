@@ -72,6 +72,14 @@ volumes:
 ```
 作業ユーザー名を変えたときは、マウント先のホームの部分も合わせる。
 
+ベースには、git の HTTPS(github.com と gist.github.com)の認証に gh のログイン情報を使う設定が入っている(`/etc/gitconfig`)。
+そのため、VS Code を通さずにコンテナに入ったとき(`docker exec`、MulmoTerminal のセルなど)でも、このボリュームのログインで push できる。
+プロジェクトで `gh auth setup-git` を実行する必要はない。gh にログインしていないときは、git は次の helper(VS Code が中継するホストの認証など)を使う。
+
+git の名前とメールアドレスは、VS Code を通して開いたときだけホストの `~/.gitconfig` からコピーされる。
+VS Code を通さずに commit するプロジェクトでは、ホストで実行される initializeCommand で `git config --get user.name` と `user.email` を
+compose の `.env` に書き、postCreateCommand で `git config --global` に設定する(DBadger の `.devcontainer/initialize.sh` と `post-create.sh` を参照)。
+
 GCP を使うプロジェクトは `FROM ghcr.io/highfar-projects/devbase-rust-gcp:latest` とし、gcloud を自分の Dockerfile で入れない
 (入れると、gcloud の分がプロジェクトごとに別のレイヤーとして保存される)。GCP を使わないプロジェクトは `devbase-rust` のままにする。
 gcloud のログイン情報を作り直しても残したいときは、プロジェクト専用の named volume を `~/.config/gcloud` にマウントする

@@ -97,3 +97,13 @@ RUN --mount=type=secret,id=dbadger_token,uid=1000 \
 # Claude Code(dev が書ける npm のグローバル領域に入れ、コンテナ内で自動更新できるようにする)
 RUN npm install -g @anthropic-ai/claude-code \
     && npm cache clean --force
+
+# git の HTTPS の push・pull に gh のログイン情報を使う(system の設定なので、rename-dev-user で名前を変えても効く)。
+# VS Code を通さずにコンテナに入ったとき(docker exec、MulmoTerminal のセルなど)にも、共有ボリューム devbase-gh-config の
+# ログインで push できるようにする。gh にログインしていなければ、この helper は何も返さず、git は次の helper
+# (VS Code が中継するホストの認証など)を使う。
+# Kani の大きなレイヤーより後に置き、ここを変えても前のレイヤーを取り直さずに済むようにする。
+USER root
+RUN git config --system credential.https://github.com.helper '!gh auth git-credential' \
+    && git config --system credential.https://gist.github.com.helper '!gh auth git-credential'
+USER dev
