@@ -10,7 +10,7 @@ highfar-projects の dev container が共通で使うベースイメージ。
 
 | イメージ | 中身 |
 |---|---|
-| `ghcr.io/highfar-projects/devbase-rust:latest` | Debian bookworm、Rust stable(clippy、rustfmt)、Kani(Rust の形式検証。検証バンドルは `KANI_HOME=/usr/local/kani`)、`sweep-incremental`(古い incremental の片付け、後述)、Node.js 22 と pnpm(corepack)、gh、Claude Code(npm、`/usr/local/share/npm-global`)、build-essential・pkg-config・libssl-dev・psql・git・jq・ripgrep など、作業ユーザー `dev`(UID/GID 1000、パスワードなしの sudo) |
+| `ghcr.io/highfar-projects/devbase-rust:latest` | Debian bookworm、Rust stable(clippy、rustfmt)、Kani(Rust の形式検証。検証バンドルは `KANI_HOME=/usr/local/kani`)、`sweep-incremental`(古い incremental の片付け、後述)、DBadger(`dbadger`: DB 定義の CLI と MCP サーバ、後述)、Node.js 22 と pnpm(corepack)、gh、Claude Code(npm、`/usr/local/share/npm-global`)、build-essential・pkg-config・libssl-dev・psql・git・jq・ripgrep など、作業ユーザー `dev`(UID/GID 1000、パスワードなしの sudo) |
 | `ghcr.io/highfar-projects/devbase-rust-gcp:latest` | `devbase-rust` に Google Cloud CLI(gcloud)を足したもの。GCP を使うプロジェクト(grucha、mekoh-lab)だけが使う |
 | `ghcr.io/highfar-projects/devbase-android:latest` | `devbase-rust` に JDK 21(Temurin、`/opt/java/openjdk`)と Android SDK(`/opt/android-sdk`: cmdline-tools、platform-tools、`platforms;android-34`、`build-tools;34.0.0`、ライセンス承認済み)、usbutils を足したもの。Android アプリのプロジェクト(okidar など)だけが使う。`~/.gradle` は dev の持ち物として作ってある |
 
@@ -80,6 +80,14 @@ volumes:
 ```
 作業ユーザー名を変えたときは、マウント先のホームの部分も合わせる。
 
+ベースには、git の HTTPS(github.com と gist.github.com)の認証に gh のログイン情報を使う設定が入っている(`/etc/gitconfig`)。
+そのため、VS Code を通さずにコンテナに入ったとき(`docker exec`、MulmoTerminal のセルなど)でも、このボリュームのログインで push できる。
+プロジェクトで `gh auth setup-git` を実行する必要はない。gh にログインしていないときは、git は次の helper(VS Code が中継するホストの認証など)を使う。
+
+git の名前とメールアドレスは、VS Code を通して開いたときだけホストの `~/.gitconfig` からコピーされる。
+VS Code を通さずに commit するプロジェクトでは、ホストで実行される initializeCommand で `git config --get user.name` と `user.email` を
+compose の `.env` に書き、postCreateCommand で `git config --global` に設定する(DBadger の `.devcontainer/initialize.sh` と `post-create.sh` を参照)。
+
 GCP を使うプロジェクトは `FROM ghcr.io/highfar-projects/devbase-rust-gcp:latest` とし、gcloud を自分の Dockerfile で入れない
 (入れると、gcloud の分がプロジェクトごとに別のレイヤーとして保存される)。GCP を使わないプロジェクトは `devbase-rust` のままにする。
 gcloud のログイン情報を作り直しても残したいときは、プロジェクト専用の named volume を `~/.config/gcloud` にマウントする
@@ -103,34 +111,61 @@ volumes:
 
 ### Loom を使うプロジェクト
 
-[Loom](https://github.com/highfar-projects/Loom) の loom_server は Loom の dev container で動かし、各プロジェクトは自分の dev container から MCP(`loom_mcp`)で呼ぶ。
-同時にいくつのプロジェクトからでも使える。つなぎ方は次の 2 つで決まっている(詳しくは Loom の README「他のプロジェクトの dev container から使う」)。
+[Loom](https://github.com/highfar-projects/Loom) の loom_server は、Loom の製品(`compose.yaml`)か Loom の開発用 dev container で動かし、
+各プロジェクトは自分の dev container から MCP(`loom_mcp`)で呼ぶ。同時にいくつのプロジェクトからでも使える。
+Loom で新しく作った案件は、この形の `.devcontainer/` と `.mcp.json` を最初から持っている。
+つなぎ方は次の 3 つで決まっている(詳しくは Loom の README「他のプロジェクトの dev container から使う」)。
 
-- **ネットワーク**: 全プロジェクトで、名前を固定した docker ネットワーク `devbase-loom` を共有する。Loom の dev container は `loom` という名前で参加するので、`http://loom:5200/graphql` で届く。
+- **ネットワーク**: 全プロジェクトで、名前を固定した docker ネットワーク `devbase-loom` を共有する。Loom は `loom` という名前で参加するので、`http://loom:5200/graphql` で届く。
   どちらのコンテナが先に起動してもよいよう、`devcontainer.json` の `initializeCommand`(ホストで実行される)で、無ければ作る:
   `docker network inspect devbase-loom >/dev/null 2>&1 || docker network create devbase-loom`
-- **パス**: プロジェクトはホストの `~/workspace/<名前>` に置き、dev container では `/workspaces/<名前>`(dev container の既定)に置く。
-  Loom の dev container は `~/workspace` を `/workspaces` にマウントするので、MCP の `workspaceRoot`(例 `/workspaces/my-project`。git worktree ならそのフォルダ)を loom_server が同じパスで開ける。
+- **パス**: プロジェクトはホストの `~/workspace/<名前>` に置き、dev container では `/workspaces/<名前>` に置く。
+  Loom は `~/workspace` を `/workspaces` にマウントするので、MCP の `workspaceRoot`(例 `/workspaces/my-project`。git worktree ならそのフォルダ)を loom_server が同じパスで開ける。
+- **loom_mcp**: Loom が共有ボリューム `devbase-loom-mcp` に置く(起動のたびに新しいものに差し替える)。プロジェクトは `/opt/loom-mcp` に読み取り専用でマウントする。
 
 compose なら
 ```yaml
 services:
   dev:
     volumes:
-      # loom_mcp を使うため、Loom のリポジトリを読み取り専用で見る
-      - ${HOME}/workspace/Loom:/opt/loom:ro
+      - loom-mcp:/opt/loom-mcp:ro
     networks: [default, devbase-loom]
+volumes:
+  loom-mcp:
+    name: devbase-loom-mcp
 networks:
   devbase-loom:
     external: true
 ```
-`.mcp.json` の `loom` は `command` を `/opt/loom/Loom.Rust/target/release/loom_mcp`、`env` の `LOOM_GRAPHQL_URL` を `http://loom:5200/graphql` にする。
+`.mcp.json` の `loom` は `command` を `/opt/loom-mcp/loom_mcp`、`env` の `LOOM_GRAPHQL_URL` を `http://loom:5200/graphql` にする。
 loom_server には認証が無く、`devbase-loom` に参加したコンテナは GraphQL を直接呼べる。信頼できるプロジェクトだけを参加させる。
+Loom の製品と開発用 dev container は同じ名前(`loom`)で参加するので、同時には動かさない。
+
+## DBadger(DB 定義の MCP)
+
+`dbadger` が入っているので、DB 定義(DBadger の定義ディレクトリ)を持つプロジェクトは、`.mcp.json` に登録するだけで Claude Code から使える:
+
+```json
+{ "mcpServers": { "dbadger": { "command": "dbadger", "args": ["mcp", "db"] } } }
+```
+
+`args` の `db` は定義ディレクトリ(プロジェクトのルートからの相対パス)。定義がまだ無ければ `dbadger init --name <名前> db` で作る。
+DB につないで比べる道具(`diff_with_db` など)は、接続先を定義ディレクトリの `dbadger.local.json` に書く(git に入れない)。
+Oracle につなぐときだけ、別に Oracle Instant Client が要る。
+
+DBadger のソースは非公開。イメージを作るときだけ、DBadger を読めるトークンを BuildKit の secret(`dbadger_token`)で渡し、
+イメージには実行ファイルだけが入る(トークンとソースは残らない)。入れた DBadger のコミットは、イメージのラベル `dev.highfar.dbadger.rev` で分かる:
+
+```sh
+docker inspect -f '{{ index .Config.Labels "dev.highfar.dbadger.rev" }}' ghcr.io/highfar-projects/devbase-rust:latest
+```
 
 ## 作り直す
 
 `rust/` を変えて main に push すると、GitHub Actions(`.github/workflows/publish.yml`)が作り直して ghcr.io に push する。
-Rust や Claude Code を新しくしたいだけのときは、Actions の画面から `publish` を手動で実行する。
+Rust や Claude Code、DBadger を新しくしたいだけのときは、Actions の画面から `publish` を手動で実行する(`gh workflow run publish -R highfar-projects/devbase`)。
+DBadger は main の先頭が入る。DBadger を変えても devbase は自動では作り直されない。
+`publish` は、リポジトリの secret `DBADGER_TOKEN`(DBadger のリポジトリを読めるトークン。fine-grained PAT で、対象を DBadger だけ、権限を Contents: Read-only にする)が要る。
 `devbase-android` は `.github/workflows/publish-android.yml` が作る。`android/` を変えたときと、`publish` が成功したあとに自動で動く。
 `devbase-rust-gcp` は `.github/workflows/publish-gcp.yml` が作る。`gcp/` を変えたときと、`publish` が成功したあとに自動で動く。
 
@@ -141,12 +176,12 @@ Rust や Claude Code を新しくしたいだけのときは、Actions の画面
 
 ## 取ってくる(pull)
 
-パッケージは公開なので、ログインしなくても pull できる。
+パッケージは公開なので、ログインなしで取れる(Loom の製品の配布物もこれを使う)。
 
-このマシンでローカルにビルドしたい(push を待たない)ときは:
+このマシンでローカルにビルドしたい(push を待たない)ときは、`rust` には DBadger を読めるトークンを渡す:
 
 ```sh
-docker build -t ghcr.io/highfar-projects/devbase-rust:latest rust
+GH_TOKEN="$(gh auth token)" docker build --secret id=dbadger_token,env=GH_TOKEN -t ghcr.io/highfar-projects/devbase-rust:latest rust
 docker build -t ghcr.io/highfar-projects/devbase-rust-gcp:latest gcp   # rust の後に
 docker build -t ghcr.io/highfar-projects/devbase-android:latest android   # rust の後に
 ```
