@@ -1,4 +1,4 @@
-# devbase-android: devbase-rust に JDK 21 と Android SDK を足したイメージ。
+# devbase-android: devbase-rust に JDK 21 と Android SDK、Android CLI を足したイメージ。
 # Android アプリのプロジェクト(okidar など)が使う。使わないプロジェクトは devbase-rust のままにする。
 #
 # SDK(cmdline-tools、platform-tools、platforms;android-34、build-tools;34.0.0)はイメージに入れる。
@@ -29,6 +29,16 @@ RUN printf '%s\n' \
 RUN apt-get update && apt-get install -y --no-install-recommends usbutils \
     && rm -rf /var/lib/apt/lists/*
 
+# Android CLI(Google の `android` コマンド。エージェント向けの SDK 管理・ドキュメント検索・実機操作など)。
+# apt で入るのは小さなランチャーで、本体は下で dev として初回起動したときにダウンロードされる。
+RUN install -d /etc/apt/keyrings \
+    && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub -o /etc/apt/keyrings/google.asc \
+    && chmod 0644 /etc/apt/keyrings/google.asc \
+    && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google.asc] https://dl.google.com/android/cli/latest/debian/ stable main" \
+        > /etc/apt/sources.list.d/android-cli.list \
+    && apt-get update && apt-get install -y --no-install-recommends android-cli \
+    && rm -rf /var/lib/apt/lists/*
+
 # SDK 置き場と ~/.gradle は先に dev の持ち物として作っておく(あとから chown -R するとレイヤーが複製される)。
 # 空の named volume を ~/.gradle にマウントしたとき、docker がこの所有者を引き継ぐ。
 # (rename-dev-user でホームを移しても、中身ごと移るので所有者は dev のまま)
@@ -46,3 +56,17 @@ RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" \
     && yes | sdkmanager --licenses >/dev/null \
     && sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" \
     && rm -rf "${HOME}/.android/cache"
+
+# Android CLI の本体(約 275 MB)は ~/.android/cli と ~/.android/bin に置かれる。ホームに置くと、rename-dev-user で
+# ホームを移したときにプロジェクトごとのレイヤーへ複製されるので、実体は /opt/android-cli に置いてリンクにする。
+# ~/.androidrc は毎回付けるオプション。利用状況の送信を止める。
+# analytics.settings には利用者の識別子が入るので、イメージに残さない(コンテナごとに作り直される)。
+USER root
+RUN install -d -o dev -g dev /opt/android-cli /opt/android-cli/cli /opt/android-cli/bin
+USER dev
+RUN mkdir -p "${HOME}/.android" \
+    && ln -s /opt/android-cli/cli "${HOME}/.android/cli" \
+    && ln -s /opt/android-cli/bin "${HOME}/.android/bin" \
+    && echo '--no-metrics' > "${HOME}/.androidrc" \
+    && android --version \
+    && rm -rf "${HOME}/.android/analytics.settings" "${HOME}/.cache/JNA"
