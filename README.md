@@ -12,7 +12,7 @@ highfar-projects の dev container が共通で使うベースイメージ。
 |---|---|
 | `ghcr.io/highfar-projects/devbase-rust:latest` | Debian bookworm、Rust stable(clippy、rustfmt)、Kani(Rust の形式検証。検証バンドルは `KANI_HOME=/usr/local/kani`)、`sweep-incremental`(古い incremental の片付け、後述)、DBadger(`dbadger`: DB 定義の CLI と MCP サーバ、後述)、Node.js 22 と pnpm(corepack)、gh、Claude Code(npm、`/usr/local/share/npm-global`)、build-essential・pkg-config・libssl-dev・psql・git・jq・ripgrep など、作業ユーザー `dev`(UID/GID 1000、パスワードなしの sudo) |
 | `ghcr.io/highfar-projects/devbase-rust-gcp:latest` | `devbase-rust` に Google Cloud CLI(gcloud)を足したもの。GCP を使うプロジェクト(grucha、mekoh-lab)だけが使う |
-| `ghcr.io/highfar-projects/devbase-android:latest` | `devbase-rust` に JDK 21(Temurin、`/opt/java/openjdk`)と Android SDK(`/opt/android-sdk`: cmdline-tools、platform-tools、`platforms;android-34`、`build-tools;34.0.0`、ライセンス承認済み)、usbutils を足したもの。Android アプリのプロジェクト(okidar など)だけが使う。`~/.gradle` は dev の持ち物として作ってある |
+| `ghcr.io/highfar-projects/devbase-android:latest` | `devbase-rust` に JDK 21(Temurin、`/opt/java/openjdk`)と Android SDK(`/opt/android-sdk`: cmdline-tools、platform-tools、`platforms;android-34`、`build-tools;34.0.0`、ライセンス承認済み)、Android CLI(`android`、本体は `/opt/android-cli`)、usbutils を足したもの。Android アプリのプロジェクト(okidar など)だけが使う。`~/.gradle` は dev の持ち物として作ってある |
 
 `latest` のほかに、作った日付のタグ(`20261207` など)も付ける。
 
@@ -108,6 +108,10 @@ volumes:
 ```
 `compileSdk` が 34 より新しいなど、イメージに無い SDK パッケージが要るプロジェクトは、Gradle(AGP)が足りない分を `/opt/android-sdk` に自動で入れる。
 そのぶんはコンテナの中にだけ入る。多くのプロジェクトが同じ版を要るようになったら、`android/Dockerfile` の `sdkmanager` の行に足す。
+
+Android CLI(`android`。[公式の説明](https://developer.android.com/tools/agents/android-cli))も入っている。SDK は `ANDROID_HOME` から見つかる。
+Claude Code に使い方を教えるスキルは、`~/.claude` がボリュームなのでイメージには入れられない。プロジェクトの postCreateCommand で `android init` を実行する(`~/.claude/skills/android-cli` に入る)。
+利用状況の送信は `~/.androidrc` の `--no-metrics` で止めてある。新しくするときはベースを作り直す(コンテナの中だけなら `android update`)。
 
 ### Loom を使うプロジェクト
 
